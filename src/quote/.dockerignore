@@ -1,0 +1,10 @@
+Dockerfile
+.dockerignore
+README.md
+vendor/
+.idea/
+.vscode/
+coverage/
+logs/
+.phpunit.result.cache
+.env
