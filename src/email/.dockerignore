@@ -1,0 +1,7 @@
+Dockerfile
+.dockerignore
+README.md
+.ruby-version
+vendor/
+.bundle/
+.env
