@@ -1,0 +1,7 @@
+Dockerfile
+.dockerignore
+README.md
+node_modules/
+.next/
+.env
+.env.*
