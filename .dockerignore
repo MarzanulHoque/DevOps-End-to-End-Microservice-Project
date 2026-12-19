@@ -1,0 +1,18 @@
+# Build context for services built from the repo root (docker build -f src/<svc>/Dockerfile .)
+.git
+.github
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/node_modules
+**/.next
+**/bin
+**/obj
+**/build
+**/target
+**/vendor
+**/__pycache__
+**/*.md
+**/Dockerfile*
+**/.dockerignore
