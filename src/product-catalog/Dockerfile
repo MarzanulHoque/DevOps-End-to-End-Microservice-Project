@@ -1,5 +1,7 @@
+# syntax=docker/dockerfile:1
+
 # ---------- Stage 1: build ----------
-FROM golang:1.22-alpine AS builder
+FROM golang:1.25-alpine3.22 AS builder
 
 WORKDIR /usr/src/app/
 
@@ -10,17 +12,23 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
+# Static, stripped binary with no local paths baked in
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -o product-catalog .
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o product-catalog .
 
 # ---------- Stage 2: runtime ----------
-FROM alpine AS release
+FROM alpine:3.22 AS release
+
+# Run as an unprivileged user
+RUN addgroup -S app && adduser -S -G app app
 
 WORKDIR /usr/src/app/
 
-COPY ./products/ ./products/
-COPY --from=builder /usr/src/app/product-catalog ./
+COPY --chown=app:app ./products/ ./products/
+COPY --from=builder --chown=app:app /usr/src/app/product-catalog ./
+
+USER app
 
 ENV PRODUCT_CATALOG_PORT=8088
 EXPOSE 8088
