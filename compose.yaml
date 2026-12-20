@@ -1,0 +1,480 @@
+# Local stack for the microservices demo.
+#   docker compose up -d --build        -> shop at http://localhost:8080 (or $SHOP_PORT)
+#   flag UI at http://localhost:8080/feature
+# Overridable settings (image repo/tag) are documented in .env.example.
+
+name: devops-microservice
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "2"
+    tag: "{{.Name}}"
+
+# Non-root images, no Linux capabilities needed (all ports > 1024)
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+# Telemetry destination (the collector is added with the observability stack)
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: cumulative
+  OTEL_RESOURCE_ATTRIBUTES: service.namespace=devops-microservice,service.version=${IMAGE_TAG:-dev}
+
+x-flagd-env: &flagd-env
+  FLAGD_HOST: flagd
+  FLAGD_PORT: "8013"
+
+services:
+  # ******************
+  # Application services
+  # ******************
+  accounting:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/accounting:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/accounting/Dockerfile
+    environment:
+      <<: *otel-env
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: accounting
+      KAFKA_ADDR: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 120M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  ad:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/ad:${IMAGE_TAG:-dev}
+    build:
+      context: src/ad
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: ad
+      AD_PORT: "9099"
+    depends_on:
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  cart:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/cart:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/cart/Dockerfile
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: cart
+      ASPNETCORE_HTTP_PORTS: "7070"
+      VALKEY_ADDR: valkey-cart:6379
+    depends_on:
+      valkey-cart:
+        condition: service_healthy
+      flagd:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 160M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  checkout:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/checkout:${IMAGE_TAG:-dev}
+    build:
+      context: src/checkout
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: checkout
+      CHECKOUT_PORT: "5050"
+      CART_ADDR: cart:7070
+      CURRENCY_ADDR: currency:7001
+      EMAIL_ADDR: http://email:6060
+      PAYMENT_ADDR: payment:50051
+      PRODUCT_CATALOG_ADDR: product-catalog:8088
+      SHIPPING_ADDR: shipping:50050
+      KAFKA_ADDR: kafka:9092
+      GOMEMLIMIT: 16MiB
+    depends_on:
+      cart:
+        condition: service_started
+      currency:
+        condition: service_started
+      email:
+        condition: service_started
+      payment:
+        condition: service_started
+      product-catalog:
+        condition: service_started
+      shipping:
+        condition: service_started
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 20M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  currency:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/currency:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/currency/Dockerfile
+    environment:
+      <<: *otel-env
+      # The C++ SDK does not read OTEL_SERVICE_NAME
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=devops-microservice,service.version=${IMAGE_TAG:-dev},service.name=currency
+      CURRENCY_PORT: "7001"
+      VERSION: ${IMAGE_TAG:-dev}
+    deploy:
+      resources:
+        limits:
+          memory: 20M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  email:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/email:${IMAGE_TAG:-dev}
+    build:
+      context: src/email
+    environment:
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=devops-microservice,service.version=${IMAGE_TAG:-dev}
+      OTEL_SERVICE_NAME: email
+      APP_ENV: production
+      EMAIL_PORT: "6060"
+    deploy:
+      resources:
+        limits:
+          memory: 100M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  fraud-detection:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/fraud-detection:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/fraud-detection/Dockerfile
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: fraud-detection
+      KAFKA_ADDR: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  frontend:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/frontend:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/frontend/Dockerfile
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: frontend
+      WEB_OTEL_SERVICE_NAME: frontend-web
+      PUBLIC_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://localhost:${SHOP_PORT:-8080}/otlp-http/v1/traces
+      OTEL_COLLECTOR_HOST: otel-collector
+      ENV_PLATFORM: local
+      PORT: "8080"
+      FRONTEND_ADDR: frontend:8080
+      AD_ADDR: ad:9099
+      CART_ADDR: cart:7070
+      CHECKOUT_ADDR: checkout:5050
+      CURRENCY_ADDR: currency:7001
+      PRODUCT_CATALOG_ADDR: product-catalog:8088
+      RECOMMENDATION_ADDR: recommendation:1010
+      SHIPPING_ADDR: shipping:50050
+    depends_on:
+      - ad
+      - cart
+      - checkout
+      - currency
+      - product-catalog
+      - quote
+      - recommendation
+      - shipping
+      - image-provider
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 250M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  payment:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/payment:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/payment/Dockerfile
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: payment
+      PAYMENT_PORT: "50051"
+    depends_on:
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 120M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  product-catalog:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/product-catalog:${IMAGE_TAG:-dev}
+    build:
+      context: src/product-catalog
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: product-catalog
+      PRODUCT_CATALOG_PORT: "8088"
+      GOMEMLIMIT: 16MiB
+    depends_on:
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 20M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  quote:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/quote:${IMAGE_TAG:-dev}
+    build:
+      context: src/quote
+    environment:
+      <<: *otel-env
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: quote
+      OTEL_PHP_AUTOLOAD_ENABLED: "true"
+      OTEL_PHP_INTERNAL_METRICS_ENABLED: "true"
+      QUOTE_PORT: "8090"
+    deploy:
+      resources:
+        limits:
+          memory: 40M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  recommendation:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/recommendation:${IMAGE_TAG:-dev}
+    build:
+      context: src/recommendation
+    environment:
+      <<: [*otel-env, *flagd-env]
+      OTEL_SERVICE_NAME: recommendation
+      OTEL_PYTHON_LOG_CORRELATION: "true"
+      PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
+      RECOMMENDATION_PORT: "1010"
+      PRODUCT_CATALOG_ADDR: product-catalog:8088
+    depends_on:
+      - product-catalog
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 500M   # high on purpose: the recommendationCache feature flag simulates a leak
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  shipping:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/shipping:${IMAGE_TAG:-dev}
+    build:
+      context: .
+      dockerfile: src/shipping/Dockerfile
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: shipping
+      SHIPPING_PORT: "50050"
+      QUOTE_ADDR: http://quote:8090
+    depends_on:
+      - quote
+    deploy:
+      resources:
+        limits:
+          memory: 20M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  # ******************
+  # Edge: the only service published to the host
+  # ******************
+  frontend-proxy:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/frontend-proxy:${IMAGE_TAG:-dev}
+    build:
+      context: src/frontend-proxy
+    ports:
+      - "127.0.0.1:${SHOP_PORT:-8080}:8080"   # localhost only, not reachable from the LAN
+    environment:
+      OTEL_SERVICE_NAME: frontend-proxy
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=devops-microservice,service.version=${IMAGE_TAG:-dev}
+      ENVOY_PORT: "8080"
+      FRONTEND_HOST: frontend
+      FRONTEND_PORT: "8080"
+      IMAGE_PROVIDER_HOST: image-provider
+      IMAGE_PROVIDER_PORT: "8081"
+      FLAGD_HOST: flagd
+      FLAGD_PORT: "8013"
+      FLAGD_UI_HOST: flagd-ui
+      FLAGD_UI_PORT: "4000"
+      OTEL_COLLECTOR_HOST: otel-collector
+      OTEL_COLLECTOR_PORT_GRPC: "4317"
+      OTEL_COLLECTOR_PORT_HTTP: "4318"
+      GRAFANA_HOST: grafana
+      GRAFANA_PORT: "3000"
+      JAEGER_HOST: jaeger
+      JAEGER_PORT: "16686"
+      LOCUST_WEB_HOST: load-generator
+      LOCUST_WEB_PORT: "8089"
+    depends_on:
+      - frontend
+      - flagd-ui
+    deploy:
+      resources:
+        limits:
+          memory: 65M
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    <<: *hardening
+    logging: *logging
+
+  image-provider:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/image-provider:${IMAGE_TAG:-dev}
+    build:
+      context: src/image-provider
+    environment:
+      OTEL_SERVICE_NAME: image-provider
+      OTEL_COLLECTOR_HOST: otel-collector
+      OTEL_COLLECTOR_PORT_GRPC: "4317"
+      IMAGE_PROVIDER_PORT: "8081"
+    deploy:
+      resources:
+        limits:
+          memory: 120M
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    <<: *hardening
+    logging: *logging
+
+  # ******************
+  # Dependencies
+  # ******************
+  flagd:
+    image: ghcr.io/open-feature/flagd:v0.12.9
+    command: ["start", "--uri", "file:/etc/flagd/demo.flagd.json"]
+    environment:
+      FLAGD_OTEL_COLLECTOR_URI: otel-collector:4317
+      FLAGD_METRICS_EXPORTER: otel
+      OTEL_SERVICE_NAME: flagd
+    volumes:
+      # flagd-ui edits this file; flagd watches it and reloads
+      - ./src/flagd:/etc/flagd:ro
+    deploy:
+      resources:
+        limits:
+          memory: 75M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  flagd-ui:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/flagd-ui:${IMAGE_TAG:-dev}
+    build:
+      context: src/flagd-ui
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: flagd-ui
+    volumes:
+      # Writable on purpose: the UI saves flag changes here
+      - ./src/flagd:/app/data
+    depends_on:
+      - flagd
+    deploy:
+      resources:
+        limits:
+          memory: 75M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  kafka:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/kafka:${IMAGE_TAG:-dev}
+    build:
+      context: src/kafka
+    environment:
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_HEAP_OPTS: -Xmx400m -Xms400m
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092"]
+      start_period: 20s
+      interval: 5s
+      timeout: 10s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 620M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  valkey-cart:
+    image: valkey/valkey:8.1.3-alpine
+    user: valkey
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 20M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
