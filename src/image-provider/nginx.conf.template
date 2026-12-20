@@ -1,0 +1,40 @@
+load_module /etc/nginx/modules/ngx_otel_module.so;
+
+# Runs as non-root: pid and temp files in writable /tmp
+pid /tmp/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    otel_exporter {
+        endpoint ${OTEL_COLLECTOR_HOST}:${OTEL_COLLECTOR_PORT_GRPC};
+    }
+    otel_trace on;
+    otel_trace_context propagate;
+    otel_service_name ${OTEL_SERVICE_NAME};
+    otel_span_name image-provider;
+
+
+    include /etc/nginx/mime.types;
+    client_body_temp_path /tmp/client_temp;
+    proxy_temp_path       /tmp/proxy_temp;
+    fastcgi_temp_path     /tmp/fastcgi_temp;
+    uwsgi_temp_path       /tmp/uwsgi_temp;
+    scgi_temp_path        /tmp/scgi_temp;
+    sendfile on;
+    server {
+        listen ${IMAGE_PROVIDER_PORT};
+        listen [::]:${IMAGE_PROVIDER_PORT};
+
+        resolver 127.0.0.11;
+        autoindex off;
+
+        server_name _;
+        server_tokens off;
+
+        root /static;
+        gzip_static on;
+    }
+}
