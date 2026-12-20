@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+# Build context: this folder  ->  docker build -t kafka src/kafka
+# Single-node Kafka in KRaft mode (no ZooKeeper) for local/demo use.
+
+FROM apache/kafka:3.9.1
+
+# Combined controller + broker on one node
+ENV KAFKA_NODE_ID=1 \
+    KAFKA_PROCESS_ROLES=controller,broker \
+    KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093 \
+    KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
+    KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+    KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT \
+    KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 \
+    KAFKA_METADATA_LOG_SEGMENT_MS=15000 \
+    KAFKA_METADATA_MAX_RETENTION_MS=60000 \
+    KAFKA_METADATA_LOG_MAX_RECORD_BYTES_BETWEEN_SNAPSHOTS=2800 \
+    KAFKA_AUTO_CREATE_TOPICS_ENABLE=true \
+    KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+    KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+    CLUSTER_ID=ckjPoprWQzOf0-FuNkGfFQ
+
+# The base image already runs as the unprivileged "appuser"
+EXPOSE 9092
