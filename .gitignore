@@ -76,3 +76,17 @@ kubeconfig
 credentials.json
 secrets.yaml
 secrets.yml
+
+# Terraform (state, plans and backend config stay local; .terraform.lock.hcl IS committed)
+crash.log
+crash.*.log
+*.tfplan
+tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+backend.hcl
+!backend.hcl.example
+.terraformrc
+terraform.rc
