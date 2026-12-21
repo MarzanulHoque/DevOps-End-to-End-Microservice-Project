@@ -13,11 +13,11 @@ COPY src/accounting/Accounting.csproj ./
 COPY pb/demo.proto ./proto/
 # Docker arch names (amd64) -> .NET runtime identifiers (linux-x64)
 RUN echo "linux-$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH")" > /tmp/rid
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet restore ./Accounting.csproj -r "$(cat /tmp/rid)"
 
 COPY src/accounting/ ./
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet publish ./Accounting.csproj -r "$(cat /tmp/rid)" \
       -c Release --no-restore -o /app/publish /p:UseAppHost=false
 

@@ -13,7 +13,7 @@ RUN chmod +x ./gradlew
 COPY . .
 
 # Gradle caches live in a BuildKit cache mount, not in the image
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew installDist -PprotoSourceDir=./pb --no-daemon
 
 # ---------- Stage 2: runtime ----------

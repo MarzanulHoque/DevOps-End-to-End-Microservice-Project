@@ -17,7 +17,7 @@ COPY src/fraud-detection/src ./src
 COPY pb/demo.proto ./src/main/proto/
 
 # Gradle caches live in a BuildKit cache mount, not in the image
-RUN --mount=type=cache,target=/root/.gradle \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew shadowJar --no-daemon
 
 # ---------- Stage 2: runtime ----------

@@ -14,12 +14,12 @@ COPY src/cart/src/cart.csproj ./src/
 COPY pb/ ./pb/
 # Docker arch names (amd64) -> .NET runtime identifiers (linux-musl-x64)
 RUN echo "linux-musl-$([ "$TARGETARCH" = "amd64" ] && echo x64 || echo "$TARGETARCH")" > /tmp/rid
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet restore ./src/cart.csproj -r "$(cat /tmp/rid)"
 
 COPY src/cart/src/ ./src/
 # Self-contained single-file binary (settings in cart.csproj): no .NET runtime needed in the final image
-RUN --mount=type=cache,target=/root/.nuget/packages \
+RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet publish ./src/cart.csproj -r "$(cat /tmp/rid)" \
       -c Release --no-restore -o /cart
 
