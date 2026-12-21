@@ -1,6 +1,9 @@
 # Local stack for the microservices demo.
 #   docker compose up -d --build        -> shop at http://localhost:8080 (or $SHOP_PORT)
 #   flag UI at http://localhost:8080/feature
+#
+#   docker compose --profile observability up -d --build
+#     adds the collector, Jaeger (/jaeger/ui), Grafana (/grafana), Prometheus, OpenSearch
 # Overridable settings (image repo/tag) are documented in .env.example.
 
 name: devops-microservice
@@ -19,7 +22,8 @@ x-hardening: &hardening
   cap_drop:
     - ALL
 
-# Telemetry destination (the collector is added with the observability stack)
+# Telemetry destination (the collector runs with the "observability" profile;
+# without it the SDKs log export errors and drop the data)
 x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
   OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: cumulative
@@ -475,6 +479,130 @@ services:
       resources:
         limits:
           memory: 20M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  # ******************
+  # Observability (optional): docker compose --profile observability up
+  # No host ports: Jaeger and Grafana are reached through Envoy.
+  # ******************
+  otel-collector:
+    image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.133.0
+    profiles: [observability]
+    command: ["--config=/etc/otelcol/config.yml"]
+    volumes:
+      - ./src/otel-collector/otelcol-config.yml:/etc/otelcol/config.yml:ro
+    environment:
+      GOMEMLIMIT: 160MiB
+    depends_on:
+      jaeger:
+        condition: service_started
+      prometheus:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 200M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  jaeger:
+    image: jaegertracing/jaeger:2.10.0
+    profiles: [observability]
+    command: ["--config=file:/etc/jaeger/config.yml"]
+    volumes:
+      - ./src/jaeger/config.yml:/etc/jaeger/config.yml:ro
+    environment:
+      GOMEMLIMIT: 400MiB
+    deploy:
+      resources:
+        limits:
+          memory: 500M
+    restart: unless-stopped
+    read_only: true
+    <<: *hardening
+    logging: *logging
+
+  prometheus:
+    image: quay.io/prometheus/prometheus:v3.5.0
+    profiles: [observability]
+    command:
+      - --config.file=/etc/prometheus/prometheus-config.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1h
+      - --web.enable-otlp-receiver
+      - --enable-feature=exemplar-storage
+    volumes:
+      - ./src/prometheus/prometheus-config.yaml:/etc/prometheus/prometheus-config.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  grafana:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/grafana:${IMAGE_TAG:-dev}
+    build:
+      context: src/grafana
+    profiles: [observability]
+    environment:
+      # Used by the Prometheus datasource for "View in Jaeger" links
+      SHOP_PORT: ${SHOP_PORT:-8080}
+    depends_on:
+      - prometheus
+      - jaeger
+      - opensearch
+    deploy:
+      resources:
+        limits:
+          memory: 200M
+    restart: unless-stopped
+    <<: *hardening
+    logging: *logging
+
+  opensearch:
+    image: ${IMAGE_REPO:-ghcr.io/marzanulhoque/devops-microservice}/opensearch:${IMAGE_TAG:-dev}
+    build:
+      context: src/opensearch
+    profiles: [observability]
+    environment:
+      cluster.name: demo-cluster
+      node.name: demo-node
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms400m -Xmx400m
+      # Local stack only: no TLS/auth inside the compose network (see note 06)
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE '\"status\":\"(green|yellow)\"'"]
+      start_period: 30s
+      interval: 5s
+      timeout: 10s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 1G   # 400m heap + JVM off-heap; 800M ran at the limit
     restart: unless-stopped
     <<: *hardening
     logging: *logging
