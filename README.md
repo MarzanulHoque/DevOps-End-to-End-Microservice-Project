@@ -126,7 +126,7 @@ Plus: **frontend-proxy** (Envoy 1.35), **image-provider** (nginx 1.28), **Kafka*
 ### Compose
 
 - **Works on a fresh clone.** Defaults live in `compose.yaml`; `.env` is only for local overrides (an `.env.example` is committed).
-- **Images named exactly as they will be pushed** (`ghcr.io/<owner>/devops-microservice/<svc>:<tag>`), so Compose and CI share one naming scheme.
+- **Image names come from `IMAGE_REPO` / `IMAGE_TAG`**, so Compose and CI share one naming scheme. Images will be published to Docker Hub by the CI pipeline.
 - **Startup ordered by health, not by start time:** consumers wait for Kafka to be healthy. Apps still retry, because Kubernetes has no `depends_on`.
 - **Memory limits on every container** become the starting point for Kubernetes `resources.limits`.
 
@@ -252,7 +252,7 @@ Full steps, cost table and teardown: [terraform/README.md](terraform/README.md).
 - [x] Terraform: remote state, VPC, EKS
 - [ ] Kubernetes manifests (Deployments, Services, ServiceAccounts, resource limits, security contexts)
 - [ ] AWS Load Balancer Controller, Ingress, Route 53 custom domain, TLS with ACM
-- [ ] CI with GitHub Actions: lint, test, build, scan, push to GHCR
+- [ ] CI with GitHub Actions: lint, test, build, scan, push to Docker Hub
 - [ ] Continuous delivery to EKS
 
 ---
