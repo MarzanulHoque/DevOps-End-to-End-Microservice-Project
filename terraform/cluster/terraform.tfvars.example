@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored).
+
+# Your public IP (e.g. from https://checkip.amazonaws.com) as a /32
+api_allowed_cidrs = ["203.0.113.10/32"]
+
+# Production layout (costs ~$33/month per NAT gateway):
+# enable_nat_gateway = true
+
+# Full control-plane audit trail (CloudWatch cost per GB):
+# cluster_log_types = ["audit", "authenticator"]

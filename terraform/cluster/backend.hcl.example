@@ -1,0 +1,5 @@
+# Copy to backend.hcl (git-ignored). Values come from `terraform output backend_hcl` in ../bootstrap.
+bucket       = "devops-microservice-tfstate-<ACCOUNT_ID>"
+region       = "us-east-1"
+use_lockfile = true
+encrypt      = true
