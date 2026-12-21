@@ -13,6 +13,18 @@ The application is the [OpenTelemetry Astronomy Shop](https://github.com/open-te
 
 ---
 
+## At a glance
+
+| | |
+|---|---|
+| **Services** | 14 microservices in 9 languages (Go, Java, Kotlin, C#, C++, Rust, Python, Ruby, PHP, Node.js/Next.js) + Envoy, nginx, Kafka, Valkey, flagd |
+| **Containers** | 19 for the app, 24 with the observability stack |
+| **Communication** | gRPC, HTTP, Kafka events |
+| **Tooling** | Docker (BuildKit, multi-stage), Docker Compose, OpenTelemetry, Jaeger, Prometheus, Grafana, OpenSearch, Terraform, AWS (S3, VPC, EKS, KMS, IAM, CloudWatch, Budgets), tflint, Trivy |
+| **Work style** | One step at a time, small commits; written production rules per technology, applied and checked before each commit |
+
+---
+
 ## Contents
 
 - [Architecture](#architecture)
@@ -21,6 +33,8 @@ The application is the [OpenTelemetry Astronomy Shop](https://github.com/open-te
 - [Key engineering decisions](#key-engineering-decisions)
 - [Security (DevSecOps)](#security-devsecops)
 - [Run it locally](#run-it-locally)
+- [Demo walkthrough](#demo-walkthrough)
+- [Problems found and solved](#problems-found-and-solved)
 - [Infrastructure on AWS](#infrastructure-on-aws)
 - [Repository layout](#repository-layout)
 - [Roadmap](#roadmap)
@@ -106,7 +120,7 @@ Plus: **frontend-proxy** (Envoy 1.35), **image-provider** (nginx 1.28), **Kafka*
 | 2 | **Docker Compose** | Full stack in one command: health-gated startup, memory limits, log rotation, read-only filesystems where possible |
 | 3 | **Observability** | OpenTelemetry Collector → Jaeger (traces), Prometheus (metrics + RED metrics from spans), OpenSearch (logs), Grafana dashboards. Optional profile |
 | 4 | **Terraform on AWS** | Remote state (S3), modular VPC and EKS, cost-controlled defaults, budget alert. Validated, linted and security-scanned |
-| 5 | Kubernetes manifests | *Next* |
+| 5 | Kubernetes manifests | *In progress* |
 | 6 | Ingress, ALB, Route 53, TLS | *Planned* |
 | 7 | CI with GitHub Actions | *Planned* |
 | 8 | Continuous delivery | *Planned* |
@@ -151,7 +165,15 @@ Plus: **frontend-proxy** (Envoy 1.35), **image-provider** (nginx 1.28), **Kafka*
 | Authenticator logs only | `cluster_log_types = ["audit", ...]` |
 | EKS **standard** support only (extended support costs 6× per hour) | n/a |
 
-Estimated running cost with defaults: **~$0.18/hour**. The cluster is meant to be destroyed after each session.
+Estimated running cost with defaults (us-east-1):
+
+| Item | Cost |
+|---|---|
+| EKS control plane | $0.10/h |
+| 2 × t3.large Spot nodes | ~$0.06/h (on-demand would be ~$0.17/h) |
+| Public IPv4 on nodes (instead of NAT) | $0.01/h |
+| NAT gateway (only if enabled) | +$0.045/h each + data |
+| **Total** | **~$0.18/h (~$4.30/day)**, destroyed after each session |
 
 ---
 
@@ -204,6 +226,37 @@ docker compose --profile observability down    # stop and remove containers
 
 ---
 
+## Demo walkthrough
+
+A short scenario that shows the whole stack working together (start with `--profile observability`):
+
+1. **Use the shop** at `http://localhost:8080`: browse, add to cart, check out. The order goes through checkout → payment, shipping (→ quote), email, and is published to Kafka, where accounting and fraud-detection consume it.
+2. **Follow one request in Jaeger** (`/jaeger/ui`): pick `frontend-proxy` and open a checkout trace to see every service hop, across 9 languages, with timings.
+3. **Break something on purpose** at `/feature`: enable `paymentFailure` (or `adFailure`, `cartFailure`, `productCatalogFailure`, `recommendationCacheFailure`).
+4. **Detect it in Grafana** (`/grafana`): the spanmetrics dashboard shows the error rate rising for the affected service. The RED metrics are derived from traces by the Collector; no service exports them itself.
+5. **Find the cause in Jaeger**: failed spans are marked with the error and the exact downstream call.
+6. **Turn the flag off** and watch the error rate recover.
+
+---
+
+## Problems found and solved
+
+Real issues hit while building this, and the fixes:
+
+| Problem | Root cause | Fix |
+|---|---|---|
+| Email service exited silently on start | Stale `Gemfile.lock`; Sinatra 3.1 not compatible with Ruby 3.3 | Refreshed the lockfile (Sinatra 3.2) and enforced frozen installs |
+| Fraud-detection build downloaded a broken URL | Empty `ARG` used inside `ADD` for the OTel Java agent | Removed the unpinned agent download (no unverified downloads in builds) |
+| Kafka image `ADD`ed an agent with an empty version | Same pattern: broken URL, no checksum | Agent removed; upgraded to Kafka 3.9 KRaft |
+| Envoy couldn't bind `127.0.0.1:8080` on Windows | Windows reserves some ports (8080, 8081, 8088, 8090) even when nothing listens | Host port made configurable (`SHOP_PORT`) |
+| Checkout failed: `too many colons` in address | Newer upstream config uses `http://shipping:50050`; this version calls shipping over gRPC (`host:port`) | Corrected the address; HTTP services keep `http://` |
+| nginx: `open() "/tmp/mime.types" failed` | Config moved to `/tmp` for a read-only root filesystem; relative `include` paths followed it | Absolute paths for `include` and `load_module` |
+| Parallel `docker compose build` failed in a .NET service | BuildKit cache mounts are shared by path; two .NET builds wrote the NuGet cache at once | `sharing=locked` on the NuGet and Gradle cache mounts |
+| OpenTelemetry Collector crash-loop | Regex in a transform statement wasn't escaped for OTTL | Escaped correctly (`"\\?.*"`) |
+| OpenSearch at 799.9 / 800 MiB | 400 MB heap plus JVM off-heap memory | Limit raised to 1 GiB, measured rather than guessed |
+
+---
+
 ## Infrastructure on AWS
 
 ```
@@ -250,12 +303,17 @@ Full steps, cost table and teardown: [terraform/README.md](terraform/README.md).
 - [x] Docker Compose stack
 - [x] Observability stack (OpenTelemetry, Jaeger, Prometheus, Grafana, OpenSearch)
 - [x] Terraform: remote state, VPC, EKS
-- [ ] Kubernetes manifests (Deployments, Services, ServiceAccounts, resource limits, security contexts)
+- [ ] Kubernetes manifests (Kustomize base + overlays, Pod Security `restricted`, probes, resource requests/limits)
 - [ ] AWS Load Balancer Controller, Ingress, Route 53 custom domain, TLS with ACM
 - [ ] CI with GitHub Actions: lint, test, build, scan, push to Docker Hub
 - [ ] Continuous delivery to EKS
+- [ ] Deploy the Terraform stack to AWS
 
 ---
+
+## Author
+
+**Marzanul Hoque** · [GitHub](https://github.com/MarzanulHoque)
 
 ## Credits
 
